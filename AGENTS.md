@@ -1,39 +1,39 @@
 # AGENTS.md
 
-Instructions for AI agents (and humans) working on this repo.
+Consignes pour les agents IA (et les humains) qui travaillent sur ce dépôt.
 
-## What this is
+## Ce que c'est
 
-`fizzy-oidc` is a Rails engine gem that adds OIDC single sign-on to [Fizzy](https://github.com/basecamp/fizzy) and blocks every other sign-in/signup path. Users are provisioned just-in-time from the OIDC callback; IdP groups are mapped to Fizzy boards via a YAML file.
+`fizzy-oidc` est une gem Rails engine qui ajoute l'authentification unique OIDC à [Fizzy](https://github.com/basecamp/fizzy) et bloque tous les autres chemins de connexion et d'inscription. Les utilisateurs sont provisionnés à la volée depuis le callback OIDC ; les groupes de l'IdP sont associés aux boards de Fizzy par un fichier YAML.
 
-This repo is a **plugin**. It is not a Fizzy fork. Fizzy itself lives upstream; we install this gem into a Fizzy deployment.
+Ce dépôt est un **plugin**, pas un fork de Fizzy. Fizzy vit en amont ; on installe cette gem dans un déploiement de Fizzy.
 
-## Pinned Fizzy version
+## Version de Fizzy épinglée
 
-We are pinned to Fizzy commit **`3068c2a7`** (Rails 8.x, Ruby 3.4.8). All monkey-patches target that tree. Any time the pin moves, re-verify every file in `lib/fizzy/oidc/patches/` still has a corresponding upstream controller with the same action signatures.
+Le pin est le commit Fizzy **`3068c2a7`** (Rails 8.x, Ruby 3.4.8). Tous les monkey-patches visent cet arbre. À chaque déplacement du pin, vérifie à nouveau que chaque fichier de `lib/fizzy/oidc/patches/` a toujours son contrôleur en amont, avec les mêmes signatures d'action.
 
-## What gets monkey-patched
+## Ce qui est monkey-patché
 
-All of these are prepended in `lib/fizzy/oidc/engine.rb` inside `config.to_prepare`:
+Tout est prepend dans `lib/fizzy/oidc/engine.rb`, dans `config.to_prepare` :
 
-| Upstream class | Methods overridden | Effect |
+| Classe en amont | Méthodes surchargées | Effet |
 |---|---|---|
-| `SessionsController` | `new`, `create`, `destroy` | `new` renders the sign-in button, `create` redirects to it, `destroy` ends the SSO session too |
-| `SignupsController` | `new`, `create` | Redirect to the sign-in page |
-| `Sessions::MagicLinksController` | `show`, `create` | Redirect to the sign-in page |
-| `Signups::CompletionsController` | `new`, `create` | Redirect to the sign-in page |
-| `Sessions::PasskeysController` | `create` | Redirect to the sign-in page |
-| `Cards::AssignmentsController` | `new` | Loads the card's assignees once, so the picker's checkmarks cost no query per board member |
-| `User::Filtering` | `users`, `cache_key`, plus `assignee_choices`, `creator_choices`, `closer_choices`, `author_choices` | Each person filter offers the active people who hold its role on a card in scope ("assigned to": assignees, "added by": creators, "closed by": closers; Activity's person filter, which filters events by author: the authors of timeline events), one SQL subquery each (the authors one is about 8 ms on 30,000 events, through the board and action index); the scope is the board on a board page, the boards picked in the filter, else the viewer's boards; people already picked stay listed; the cache key adds the cards in scope |
-| `My::MenusController` | `show` | The menu's people are the active assignees and creators of cards on the viewer's boards; the etag adds those cards (their count and latest `updated_at`: a new card or an assignment, which touches its card, changes it) |
-| `BoardsController` | `show`, `edit`, `update` | `show` hands the board to the filter; `edit` (a rewrite, not `super`) lists the members, the people ticked in an earlier search, and a name/email search of at most 20 non-members (`Fizzy::Oidc::People`, folded in Ruby: case and accents ignored, `%` and `_` literal), then the same for project groups (`Fizzy::Oidc::ProjectGroups`) among the current user's own groups only, except that with no query it offers up to 20 groups, the board's namesake first, and the attached groups the user is not in render disabled (`locked_for`); `update` renders a search instead of saving when a Search button submitted the form; an HTML save adds the members only a group lets in to `user_ids[]` (a JSON save does not: `user_ids` wins), then in one transaction calls `super`, drops the group grants of `personal_user_ids`, and attaches `ProjectGroups.kept_on`: the ticked groups the user is in, plus the attached ones they are not in (after, or upstream's revise would revoke whom a new group just let in) |
-| `Access`, `Board`, `User` | `after_destroy` (included concerns) | Drop the gem's rows: an access's group grant, a board's attached groups and grants (Fizzy deletes its accesses without callbacks), a user's memberships |
-| `AvatarsHelper` | `avatar_image_tag` | `loading: "lazy"`, the caller's options win |
-| `Users::AvatarsController` | `show` | The redirect to someone else's uploaded avatar is cached 5 minutes, privately; your own stays uncached so a new photo shows at once |
+| `SessionsController` | `new`, `create`, `destroy` | `new` affiche le bouton de connexion, `create` y redirige, `destroy` termine aussi la session SSO |
+| `SignupsController` | `new`, `create` | Redirigent vers la page de connexion |
+| `Sessions::MagicLinksController` | `show`, `create` | Redirigent vers la page de connexion |
+| `Signups::CompletionsController` | `new`, `create` | Redirigent vers la page de connexion |
+| `Sessions::PasskeysController` | `create` | Redirige vers la page de connexion |
+| `Cards::AssignmentsController` | `new` | Charge les assignés de la carte en une fois, pour que les coches du sélecteur ne coûtent pas une requête par membre du board |
+| `User::Filtering` | `users`, `cache_key`, plus `assignee_choices`, `creator_choices`, `closer_choices`, `author_choices` | Chaque filtre de personne propose les personnes actives qui tiennent son rôle sur une carte du périmètre (« assigné à » : les assignés, « ajouté par » : les créateurs, « fermé par » : ceux qui ont fermé ; le filtre de personne d'Activity, qui filtre les événements par auteur : les auteurs des événements de la chronologie), une sous-requête SQL chacun (celle des auteurs prend environ 8 ms sur 30 000 événements, par l'index board et action) ; le périmètre est le board sur une page de board, les boards choisis dans le filtre, sinon les boards de la personne qui consulte ; les personnes déjà choisies restent listées ; la clé de cache ajoute les cartes du périmètre |
+| `My::MenusController` | `show` | Les personnes du menu sont les assignés et les créateurs actifs des cartes des boards de la personne qui consulte ; l'etag ajoute ces cartes (leur nombre et le dernier `updated_at` : une nouvelle carte ou une assignation, qui touche sa carte, le change) |
+| `BoardsController` | `show`, `edit`, `update` | `show` passe le board au filtre ; `edit` (une réécriture, pas un `super`) liste les membres, les personnes cochées dans une recherche précédente, et une recherche par nom ou e-mail d'au plus 20 non-membres (`Fizzy::Oidc::People`, pliée en Ruby : casse et accents ignorés, `%` et `_` littéraux), puis la même chose pour les groupes de projet (`Fizzy::Oidc::ProjectGroups`), parmi les seuls groupes de l'utilisateur courant, sauf que sans requête elle propose jusqu'à 20 groupes, celui qui porte le nom du board en premier, et que les groupes rattachés dont l'utilisateur ne fait pas partie s'affichent désactivés (`locked_for`) ; `update` affiche une recherche au lieu d'enregistrer quand un bouton Search a soumis le formulaire ; un enregistrement HTML ajoute à `user_ids[]` les membres que seul un groupe fait entrer (un enregistrement JSON non : `user_ids` fait foi), puis, dans une seule transaction, appelle `super`, retire les grants de groupe des `personal_user_ids`, et rattache `ProjectGroups.kept_on` : les groupes cochés dont l'utilisateur fait partie, plus les groupes rattachés dont il ne fait pas partie (après, sinon la révision en amont révoquerait ceux qu'un nouveau groupe vient de faire entrer) |
+| `Access`, `Board`, `User` | `after_destroy` (concerns inclus) | Suppriment les lignes de la gem : le grant de groupe d'un accès, les groupes rattachés et les grants d'un board (Fizzy supprime ses accès sans callbacks), les appartenances d'un utilisateur |
+| `AvatarsHelper` | `avatar_image_tag` | `loading: "lazy"`, les options de l'appelant l'emportent |
+| `Users::AvatarsController` | `show` | La redirection vers l'avatar téléversé d'un autre est mise en cache 5 minutes, en privé ; le tien reste sans cache, pour qu'une nouvelle photo s'affiche aussitôt |
 
-Six views are overridden: `ApplicationController.prepend_view_path` puts `app/views/fizzy/oidc/overrides` first. `filters/settings/_assignees`, `_creators`, `_closers` and `events/index/filter/_user` are upstream's partials with `user_filtering.users` swapped for the role list. `boards/edit/_users.html.erb` is a copy of upstream's partial. It renders every member as a checked toggle, because upstream's `#update` revokes any member missing from `user_ids[]`. The search field, its Search button and the `board_access_search_results` frame sit inside the access menu under `toggler__visible-when-off`, so they hide when "Everyone" is on. The Search button belongs to the board's form (`name="search_people"`, `data-turbo-frame`), so a search posts the people already ticked and they come back ticked; Enter in the field clicks it through Fizzy's `clicker` controller, and a hidden submit button placed first keeps Enter elsewhere a save. Re-diff it against upstream's partial when the pin moves, then run `dev/board_access_smoke.rb`. `boards/show.json.jbuilder` is upstream's plus `group_user_ids`, which the community manager reads (contract in the README).
+Six vues sont surchargées : `ApplicationController.prepend_view_path` place `app/views/fizzy/oidc/overrides` en premier. `filters/settings/_assignees`, `_creators`, `_closers` et `events/index/filter/_user` sont les partials d'amont, avec `user_filtering.users` remplacé par la liste du rôle. `boards/edit/_users.html.erb` est une copie du partial d'amont. Elle affiche chaque membre comme un interrupteur coché, parce que le `#update` d'amont révoque tout membre absent de `user_ids[]`. Le champ de recherche, son bouton Search et le frame `board_access_search_results` sont dans le menu d'accès, sous `toggler__visible-when-off` : ils se masquent quand « Everyone » est activé. Le bouton Search appartient au formulaire du board (`name="search_people"`, `data-turbo-frame`) : une recherche poste donc les personnes déjà cochées, et elles reviennent cochées ; Entrée dans le champ le clique par le contrôleur `clicker` de Fizzy, et un bouton submit caché placé en premier garde Entrée un enregistrement partout ailleurs. Compare-la de nouveau au partial d'amont quand le pin bouge, puis lance `dev/board_access_smoke.rb`. `boards/show.json.jbuilder` est celui d'amont plus `group_user_ids`, que le community manager lit (contrat dans le README).
 
-`SessionsController#destroy` ends Fizzy's session, then sends the browser to the IdP's `end_session_endpoint` (read from discovery) with the `id_token_hint` kept at login and a `post_logout_redirect_uri` back to the sign-in page. If discovery fails, it falls back to Fizzy's own local logout.
+`SessionsController#destroy` termine la session de Fizzy, puis envoie le navigateur vers l'`end_session_endpoint` de l'IdP (lu dans la discovery), avec l'`id_token_hint` gardé à la connexion et un `post_logout_redirect_uri` vers la page de connexion. Si la discovery échoue, il retombe sur la déconnexion locale de Fizzy.
 
 ## Architecture
 
@@ -53,36 +53,40 @@ request  → omniauth_openid_connect middleware (mounted at /auth)
               → redirect into account landing
 ```
 
-Key files:
+Fichiers clés :
 
-- `lib/fizzy/oidc/engine.rb` — middleware + monkey-patch wiring + migration path injection
-- `lib/fizzy/oidc/config.rb` — ENV + YAML config (Singleton with `reload!` for tests)
-- `lib/fizzy/oidc/claims.rb` — OmniAuth hash → normalized claims
-- `lib/fizzy/oidc/provisioner.rb` — the only place that writes to Fizzy's models
-- `lib/fizzy/oidc/precreator.rb` — creates a member before their first login
-- `lib/fizzy/oidc/project_groups.rb` — project groups: memberships at login, attach/detach on a board, the grants they make; models in `app/models/fizzy/oidc/`, group toggles in `app/views/fizzy/oidc/boards/`
-- `lib/fizzy/oidc/logout.rb` — the IdP end-session URL the patched `destroy` redirects to
-- `app/controllers/fizzy/oidc/callbacks_controller.rb` — OIDC + failure endpoints
-- `app/controllers/fizzy/oidc/users_controller.rb` — `GET /:account_slug/oidc/users?email=` (one active member by address, 404 otherwise), `POST /:account_slug/oidc/users` (the Precreator) and `PATCH /:account_slug/oidc/users/:id` (rewrite the identity's email), behind Fizzy's own bearer-token auth and `ensure_admin`
+- `lib/fizzy/oidc/engine.rb` : middleware, branchement des monkey-patches et injection du chemin des migrations
+- `lib/fizzy/oidc/config.rb` : configuration par ENV et YAML (Singleton avec `reload!` pour les tests)
+- `lib/fizzy/oidc/claims.rb` : hash OmniAuth → claims normalisées
+- `lib/fizzy/oidc/provisioner.rb` : le provisionnement d'une connexion, qui écrit dans les modèles de Fizzy ; `Precreator` et `ProjectGroups` y écrivent aussi, chacun pour son cas
+- `lib/fizzy/oidc/precreator.rb` : crée un membre avant sa première connexion
+- `lib/fizzy/oidc/project_groups.rb` : les groupes de projet : appartenances au login, rattachement et détachement sur un board, grants qu'ils créent ; modèles dans `app/models/fizzy/oidc/`, interrupteurs de groupe dans `app/views/fizzy/oidc/boards/`
+- `lib/fizzy/oidc/logout.rb` : l'URL de fin de session de l'IdP vers laquelle le `destroy` patché redirige
+- `app/controllers/fizzy/oidc/callbacks_controller.rb` : les endpoints OIDC et d'échec
+- `app/controllers/fizzy/oidc/users_controller.rb` : `GET /:account_slug/oidc/users?email=` (un membre actif par adresse, 404 sinon), `POST /:account_slug/oidc/users` (le Precreator) et `PATCH /:account_slug/oidc/users/:id` (réécrit l'e-mail de l'identité), derrière l'authentification par bearer token de Fizzy et `ensure_admin`
 
-## Non-obvious behaviors to preserve
+## Comportements non évidents à conserver
 
-- **`Access` reconciliation is scoped.** Only boards listed in the mapping (`default_boards` + any board named in any group's `boards:`) are eligible for revocation. Manual grants and `boards.all_access = true` boards are untouched. Don't widen this scope without a real reason — it'll start clobbering things admins added by hand.
-- **Owners are never demoted.** `reconcile_role` early-returns on `user.owner?`. If you change this, you'll strand single-tenant installs where the IdP doesn't know about an "owner" group.
-- **Identity lookup is `(provider, sub)` first, email second.** The email fallback exists so pre-existing magic-link identities migrate cleanly on first OIDC login. Don't remove it without a migration plan.
-- **The first OIDC user bootstraps the Account** via `Account.create_with_owner`. If no Account exists, they become `owner`. This is intentional for single-tenant. Multi-tenant will need explicit account selection.
-- **The OIDC columns do not rely on the migration alone.** On a fresh database `db:prepare` loads Fizzy's schema and marks every older migration as run, so once Fizzy's schema version passed `20260412000001` (pin `3068c2a7`) a new install never got them. `Schema.ensure!` runs after `db:prepare`, `db:migrate` and `db:schema:load` (`engine.rb`, `rake_tasks`). Anything the gem adds to Fizzy's tables goes there, not in a migration only — `sessions.oidc_id_token` included.
-- **The sign-in page is a POST button, and CSRF is checked by a real controller.** OmniAuth 2 answers a GET on `/auth/fizzy_oidc` with a 404, so the patched `SessionsController#new` renders `app/views/fizzy/oidc/sessions/new.html.erb` and every other patch redirects there. `RequestValidation` runs `ForgeryChecksController`'s `protect_from_forgery`; do not bring back `omniauth-rails_csrf_protection` (1.0.2 calls into a missing `action_name` on Rails 8.2, 2.0.1 loads `ActionController::Base` at require time and Fizzy no longer boots), and do not define a controller under `lib/` for the same reason.
-- **Every page widens `form-action` to the issuer's origin.** Fizzy's CSP says `form-action 'self'` and browsers enforce it on the redirects after a form POST, so without it the sign-in button's POST stops before reaching the IdP, and so does the sign-out button in the menu of every page. `ApplicationController` gets it (`engine.rb`).
-- **The ID token is kept on Fizzy's session** (`sessions.oidc_id_token`, set in the callback) so logout can send it as `id_token_hint` and skip the IdP's "log out?" screen. A session opened before the column existed has none: its logout sends `client_id` instead and the IdP asks once.
-- **Pre-created members are linked by email on first login.** `Precreator` makes an identity with no OIDC subject; the Provisioner's email fallback is what attaches the subject to it. Removing that fallback strands every pre-created member.
-- **A group only takes back what it gave.** `oidc_group_grants` records the accesses a project group created; an access that existed before is never recorded and never revoked by group logic. On `all_access` boards revocation keeps the access, as `Board::Accessible#revoke_from` does, but still deletes the grant: left behind, it would revoke an access the admins kept once the board is restricted again. A member only a group lets in is locked on the access page and re-added to `user_ids[]` by an HTML `update`, because the next login would re-grant anyway. A JSON `update` does not: the community manager sends the full `user_ids` and knows memberships fresher than the last login, and `personal_user_ids` is how it turns a group's access into a personal one. Do not attach a group to a board the YAML mapping manages: config reconciliation revokes any access there it does not grant, the group's too. It runs first at login, so the group grants back in the same login, but a member leaving the group loses a board the mapping also grants until their next login.
-- **A project group is private to its members, owners and admins included.** Only a member can see it offered, attach it or detach it; an attached group someone is not in is shown to them disabled. The page is not the guard: `#update` intersects the submitted `group_ids` with the user's memberships and keeps every attached group they are not in (`ProjectGroups.kept_on`), so a forged id attaches nothing and a disabled, unsent box detaches nothing. Filter by `where(id:)` subqueries on `oidc_group_memberships`: prod is MySQL with binary UUID ids, where `in_order_of(:id, …)` matched nothing, and the unit tests on SQLite do not see that.
-- **Boards are matched by `name` within the account.** Missing boards are logged and skipped — the provisioner does not auto-create boards.
+- **La réconciliation des `Access` est bornée.** Seuls les boards listés dans le mapping (`default_boards` plus tout board nommé dans le `boards:` d'un groupe) peuvent être révoqués. Les accès manuels et les boards `boards.all_access = true` ne sont pas touchés. N'élargis pas ce périmètre sans vraie raison : la gem se mettrait à écraser ce que les admins ont ajouté à la main.
+- **Un owner n'est jamais rétrogradé.** `reconcile_role` sort tôt sur `user.owner?`. Si tu changes cela, tu bloques les installations mono-tenant dont l'IdP ne connaît pas de groupe « owner ».
+- **L'identité se cherche par `(provider, sub)` d'abord, par e-mail ensuite.** Le repli sur l'e-mail existe pour que les identités magic-link préexistantes migrent proprement à la première connexion OIDC. Ne le retire pas sans plan de migration.
+- **Le premier utilisateur OIDC amorce l'Account** par `Account.create_with_owner`. Si aucun Account n'existe, il devient `owner`. C'est voulu en mono-tenant. Le multi-tenant demandera un choix de compte explicite.
+- **Les colonnes OIDC ne reposent pas sur la seule migration.** Sur une base neuve, `db:prepare` charge le schéma de Fizzy et marque toutes les migrations plus anciennes comme exécutées : une fois la version du schéma de Fizzy passée au-delà de `20260412000001` (pin `3068c2a7`), une nouvelle installation ne les a jamais eues. `Schema.ensure!` s'exécute après `db:prepare`, `db:migrate` et `db:schema:load` (`engine.rb`, `rake_tasks`). Tout ce que la gem ajoute aux tables de Fizzy va là, pas dans une migration seule, `sessions.oidc_id_token` compris.
+- **La page de connexion est un bouton POST, et le CSRF est vérifié par un vrai contrôleur.** OmniAuth 2 répond 404 à un GET sur `/auth/fizzy_oidc` : le `SessionsController#new` patché affiche donc `app/views/fizzy/oidc/sessions/new.html.erb`, et tous les autres patchs y redirigent. `RequestValidation` exécute le `protect_from_forgery` de `ForgeryChecksController`. Ne remets pas `omniauth-rails_csrf_protection` (la 1.0.2 appelle un `action_name` absent sur Rails 8.2, la 2.0.1 charge `ActionController::Base` au require et Fizzy ne démarre plus), et ne définis pas de contrôleur sous `lib/`, pour la même raison.
+- **Chaque page élargit `form-action` à l'origine de l'issuer.** La CSP de Fizzy dit `form-action 'self'` et les navigateurs l'appliquent aux redirections qui suivent un POST de formulaire : sans cet élargissement, le POST du bouton de connexion s'arrête avant l'IdP, et celui du bouton de déconnexion du menu de chaque page aussi. `ApplicationController` le reçoit (`engine.rb`).
+- **Le jeton d'ID est gardé sur la session de Fizzy** (`sessions.oidc_id_token`, posé dans le callback) pour que la déconnexion l'envoie en `id_token_hint` et saute l'écran de confirmation de l'IdP. Une session ouverte avant l'existence de la colonne n'en a pas : sa déconnexion envoie `client_id` à la place, et l'IdP demande confirmation une fois.
+- **Les membres précréés sont liés par e-mail à leur première connexion.** `Precreator` fabrique une identité sans subject OIDC ; c'est le repli sur l'e-mail du Provisioner qui lui rattache le subject. Retirer ce repli abandonne tous les membres précréés.
+- **Un groupe ne reprend que ce qu'il a donné.** `oidc_group_grants` enregistre les accès qu'un groupe de projet a créés ; un accès qui existait avant n'est jamais enregistré et jamais révoqué par la logique de groupe. Sur les boards `all_access`, la révocation garde l'accès, comme `Board::Accessible#revoke_from`, mais supprime quand même le grant : laissé en place, il révoquerait un accès que les admins ont gardé dès que le board redeviendrait restreint. Un membre que seul un groupe fait entrer est verrouillé sur la page d'accès et remis dans `user_ids[]` par un `update` HTML, parce que la connexion suivante lui redonnerait l'accès de toute façon. Un `update` JSON ne le fait pas : le community manager envoie les `user_ids` complets et connaît les appartenances mieux que le dernier login, et `personal_user_ids` est le moyen de transformer l'accès d'un groupe en accès personnel. Ne rattache pas de groupe à un board que le mapping YAML gère : la réconciliation de la config révoque tout accès qu'elle ne donne pas, celui du groupe compris. Elle passe en premier au login, donc le groupe redonne l'accès dans le même login, mais un membre qui quitte le groupe perd un board que le mapping lui donne aussi jusqu'à sa connexion suivante.
+- **Un groupe de projet est privé à ses membres, owners et admins compris.** Seul un membre le voit proposé, peut le rattacher ou le détacher ; un groupe rattaché dont quelqu'un ne fait pas partie lui est montré désactivé. La page n'est pas la protection : `#update` intersecte les `group_ids` soumis avec les appartenances de l'utilisateur et garde tout groupe rattaché dont il ne fait pas partie (`ProjectGroups.kept_on`), donc un id forgé ne rattache rien et une case désactivée, non envoyée, ne détache rien. Filtre par sous-requêtes `where(id:)` sur `oidc_group_memberships` : la production est sur MySQL avec des ids UUID binaires, où `in_order_of(:id, …)` ne trouvait rien, et les tests unitaires sur SQLite ne le voient pas.
+- **Les boards sont retrouvés par `name` dans le compte.** Un board manquant est journalisé et ignoré : le provisioner ne crée pas de boards automatiquement.
 
-## Running tests
+## Langue de la documentation
 
-Tests run in a containerized Ruby env (the host may not have Ruby). SQLite `:memory:` with stub models that mirror Fizzy's interface — no real Fizzy checkout needed.
+Toute la documentation du dépôt est en français : `README.md`, ce fichier, les autres fichiers markdown (carte DCM2-232). Les identifiants, commandes, chemins et noms de ressources restent tels quels ; les messages de commit restent en anglais conventionnel. Une doc ajoutée ou modifiée s'écrit en français.
+
+## Lancer les tests
+
+Les tests tournent dans un environnement Ruby en conteneur (l'hôte n'a pas forcément Ruby). SQLite `:memory:` avec des modèles factices qui reprennent l'interface de Fizzy : pas besoin d'un vrai checkout de Fizzy.
 
 ```sh
 # If docker compose is available:
@@ -93,44 +97,44 @@ docker build -t fizzy-oidc-dev .
 docker run --rm -v "$PWD":/gem fizzy-oidc-dev
 ```
 
-The suite covers Claims parsing, Config/YAML, the Precreator, `Schema.ensure!`, the logout URL and the full Provisioner reconciliation matrix. Stub models live in `test/test_helper.rb` and do **not** include Fizzy's `User::Accessor#grant_access_to_boards` callback — tests assert provisioner-added accesses only, not Fizzy's auto-grant for `all_access: true` boards. Keep that in mind when writing new tests.
+La suite couvre le parsing des Claims, la Config et le YAML, le Precreator, `Schema.ensure!`, l'URL de déconnexion et toute la matrice de réconciliation du Provisioner. Les modèles factices vivent dans `test/test_helper.rb` et **n'incluent pas** le callback `User::Accessor#grant_access_to_boards` de Fizzy : les tests n'affirment que les accès ajoutés par le provisioner, pas l'auto-grant de Fizzy pour les boards `all_access: true`. Garde-le en tête en écrivant de nouveaux tests.
 
-## What's deliberately NOT here
+## Ce qui n'est volontairement pas là
 
-- **No SCIM / directory sync.** Deprovisioning only happens on the user's next login. Stale users retain access indefinitely.
-- **No board auto-creation.** Admins pre-create boards; the plugin just grants access.
-- **No multi-tenant routing.** `Account.first` wins.
-- **No back-channel logout.** Signing out elsewhere does not end Fizzy's session; only Fizzy's own logout reaches the IdP.
-- **No passkey authentication.** Passkeys are blocked at the controller; re-enable only if you want a second auth path alongside OIDC.
+- **Pas de SCIM ni de synchronisation d'annuaire.** Le déprovisionnement n'a lieu qu'à la connexion suivante de l'utilisateur. Les utilisateurs obsolètes gardent leur accès indéfiniment.
+- **Pas de création automatique de boards.** Les admins créent les boards à l'avance ; le plugin ne fait que donner l'accès.
+- **Pas de routage multi-tenant.** `Account.first` l'emporte.
+- **Pas de back-channel logout.** Se déconnecter ailleurs ne termine pas la session de Fizzy ; seule la déconnexion de Fizzy atteint l'IdP.
+- **Pas d'authentification par passkey.** Les passkeys sont bloquées au niveau du contrôleur ; ne les réactive que si tu veux un second chemin d'authentification à côté d'OIDC.
 
-## When upstream Fizzy changes
+## Quand Fizzy change en amont
 
-Before bumping the pin:
+Avant de déplacer le pin :
 
-1. Diff these upstream files against the tree we pinned:
+1. Compare ces fichiers d'amont à l'arbre épinglé :
    - `app/controllers/sessions_controller.rb`
    - `app/controllers/signups_controller.rb`
    - `app/controllers/sessions/magic_links_controller.rb`
    - `app/controllers/signups/completions_controller.rb`
    - `app/controllers/sessions/passkeys_controller.rb`
-   - `app/models/identity.rb` (esp. the columns we've added indices on)
-   - `app/models/user.rb` and `app/models/user/role.rb` (enum values, owner semantics)
-   - `app/models/account.rb` (`create_with_owner` signature)
-   - `app/controllers/concerns/authentication.rb` (the `start_new_session_for` hook)
-   - `app/controllers/boards_controller.rb` (our `edit` is a copy, not `super`; `update` must still revoke members missing from `user_ids[]`), and `app/views/boards/show.json.jbuilder` (copied into `app/views/fizzy/oidc/overrides/boards/`)
-   - `app/models/board/accessible.rb` (`revoke_from` skips `all_access`, `has_many :accesses, dependent: :delete_all`), `app/models/access.rb` and `User#deactivate` (accesses destroyed with callbacks), which the group cleanup relies on
-   - `app/views/boards/edit/_users.html.erb` (copied into `app/views/fizzy/oidc/overrides/boards/edit/`), `app/views/boards/_access_toggle.html.erb` and `app/helpers/accesses_helper.rb` (`access_menu_tag`, `access_toggles_for`), which the copy renders
-   - `app/models/user/filtering.rb` (`users`, `cache_key`), and `app/views/filters/settings/_assignees.html.erb`, `_creators.html.erb`, `_closers.html.erb` and `app/views/events/index/filter/_user.html.erb` (copied into `app/views/fizzy/oidc/overrides/`); `app/models/user/day_timeline.rb` (`TIMELINEABLE_ACTIONS`, and the events still filtered by `creator_id`); `Assignment`, `Closure` and `Card` must still store `assignee_id`, `user_id` and `creator_id`, and assignments must still `touch` their card or the menu etag goes stale
-   - `app/controllers/my/menus_controller.rb` (our `show` is a copy)
+   - `app/models/identity.rb` (surtout les colonnes sur lesquelles on a ajouté des index)
+   - `app/models/user.rb` et `app/models/user/role.rb` (valeurs de l'enum, sémantique d'owner)
+   - `app/models/account.rb` (signature de `create_with_owner`)
+   - `app/controllers/concerns/authentication.rb` (le hook `start_new_session_for`)
+   - `app/controllers/boards_controller.rb` (notre `edit` est une copie, pas un `super` ; `update` doit toujours révoquer les membres absents de `user_ids[]`), et `app/views/boards/show.json.jbuilder` (copié dans `app/views/fizzy/oidc/overrides/boards/`)
+   - `app/models/board/accessible.rb` (`revoke_from` ignore `all_access`, `has_many :accesses, dependent: :delete_all`), `app/models/access.rb` et `User#deactivate` (accès détruits avec leurs callbacks), sur lesquels repose le nettoyage des groupes
+   - `app/views/boards/edit/_users.html.erb` (copié dans `app/views/fizzy/oidc/overrides/boards/edit/`), `app/views/boards/_access_toggle.html.erb` et `app/helpers/accesses_helper.rb` (`access_menu_tag`, `access_toggles_for`), que la copie utilise
+   - `app/models/user/filtering.rb` (`users`, `cache_key`), et `app/views/filters/settings/_assignees.html.erb`, `_creators.html.erb`, `_closers.html.erb` et `app/views/events/index/filter/_user.html.erb` (copiés dans `app/views/fizzy/oidc/overrides/`) ; `app/models/user/day_timeline.rb` (`TIMELINEABLE_ACTIONS`, et les événements toujours filtrés par `creator_id`) ; `Assignment`, `Closure` et `Card` doivent toujours stocker `assignee_id`, `user_id` et `creator_id`, et les assignations doivent toujours `touch` leur carte, sinon l'etag du menu devient périmé
+   - `app/controllers/my/menus_controller.rb` (notre `show` est une copie)
    - `app/controllers/cards/assignments_controller.rb`
-   - `app/controllers/users/avatars_controller.rb` and `app/helpers/avatars_helper.rb`
-2. Run the test suite against the stub models.
-3. Smoke-test against a Fizzy checkout with the gem path-mounted: `docker compose -f compose.dev.yml up --build` (see the README's "Local stack" section).
-4. Mandatory: run the board access round trip in that Fizzy, `bin/rails runner /path/to/dev/board_access_smoke.rb`. It renders a board's edit page, checks every member comes back checked, searches twice, saves, and checks members kept and both searched people granted; then searches and attaches a project group (the owner is made a member: groups are private), checks its member is let in and rendered locked, saves without them, checks that once the owner leaves the group it renders locked and a save keeps it, and detaches the group; then reads `group_user_ids` from the board's JSON, revokes the member with a JSON `user_ids`, and claims them back in person with `personal_user_ids`; it creates and deletes its own board, people and group. A member the override fails to render checked is a member the next save revokes, and no unit test sees that.
+   - `app/controllers/users/avatars_controller.rb` et `app/helpers/avatars_helper.rb`
+2. Lance la suite de tests contre les modèles factices.
+3. Fais un test de fumée contre un checkout de Fizzy où la gem est montée par chemin : `docker compose -f compose.dev.yml up --build` (voir la section « Pile locale » du README).
+4. Obligatoire : lance l'aller-retour d'accès d'un board dans ce Fizzy, `bin/rails runner /path/to/dev/board_access_smoke.rb`. Il affiche la page d'édition d'un board, vérifie que chaque membre revient coché, fait deux recherches, enregistre, et vérifie que les membres sont gardés et que les deux personnes cherchées ont reçu l'accès ; puis il cherche et rattache un groupe de projet (l'owner est fait membre : les groupes sont privés), vérifie que son membre entre et s'affiche verrouillé, enregistre sans lui, vérifie qu'une fois l'owner sorti du groupe celui-ci s'affiche verrouillé et qu'un enregistrement le garde, et détache le groupe ; puis il lit `group_user_ids` dans le JSON du board, révoque le membre par un `user_ids` JSON, et le réclame en son nom avec `personal_user_ids` ; il crée et supprime son propre board, ses personnes et son groupe. Un membre que la surcharge n'affiche pas coché est un membre que le prochain enregistrement révoque, et aucun test unitaire ne le voit.
 
 ## Conventions
 
-- Ruby 3.4 from `flake.nix` (`.envrc` → `use flake`). Fizzy pins 3.4.8; the dev shell takes nixpkgs' latest 3.4 patch, the Dockerfile keeps 3.4.8.
-- Minitest. No RSpec.
-- No comments unless WHY is non-obvious.
-- The gemspec's `add_development_dependency` list is the source of truth for test deps — don't add a Gemfile.
+- Ruby 3.4 depuis `flake.nix` (`.envrc` → `use flake`). Fizzy épingle 3.4.8 ; le shell de dev prend le dernier patch 3.4 de nixpkgs, le Dockerfile garde 3.4.8.
+- Minitest. Pas de RSpec.
+- Pas de commentaires, sauf quand le POURQUOI n'est pas évident.
+- La liste `add_development_dependency` du gemspec fait foi pour les dépendances de test. Le `Gemfile` se réduit à `gemspec` : n'y ajoute rien.

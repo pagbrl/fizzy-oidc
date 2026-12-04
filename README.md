@@ -1,39 +1,39 @@
 # fizzy-oidc
 
-OIDC single sign-on for [Fizzy](https://github.com/basecamp/fizzy), with group-to-board provisioning on login.
+Authentification unique OIDC pour [Fizzy](https://github.com/basecamp/fizzy), avec provisionnement des boards par groupe à chaque connexion.
 
-This is a Rails engine gem that:
+C'est une gem Rails engine qui :
 
-- Replaces Fizzy's magic-link, signup, passkey-auth and signup-completion flows with OIDC. OIDC is the only way in.
-- Provisions users just-in-time on first login.
-- Maps IdP groups to Fizzy boards via a YAML config, reconciled on every login.
-- Maps a configurable "admin group" claim to Fizzy's `admin` role.
-- Lets a board's admins open it to an IdP project group ("Projet X"), whose members come from the groups claim at login.
+- remplace les parcours magic link, inscription, authentification par passkey et fin d'inscription de Fizzy par OIDC. OIDC est la seule porte d'entrée ;
+- provisionne les utilisateurs à la volée, dès leur première connexion ;
+- associe les groupes de l'IdP aux boards de Fizzy par une config YAML, réconciliée à chaque connexion ;
+- associe une claim « groupe admin » configurable au rôle `admin` de Fizzy ;
+- laisse les admins d'un board l'ouvrir à un groupe de projet de l'IdP (« Projet X »), dont les membres viennent de la claim des groupes à la connexion.
 
-Single-tenant: the first OIDC user creates the account and becomes `owner`. Every subsequent user is added to that same account.
+Mono-tenant : le premier utilisateur OIDC crée le compte et devient `owner`. Tous les suivants sont ajoutés à ce même compte.
 
-## Compatibility
+## Compatibilité
 
-Pinned to Fizzy commit `3068c2a7` (Rails 8.x, Ruby 3.4). Monkey-patches fourteen Fizzy classes and overrides six views; expect to revisit on Fizzy upgrades. See [`AGENTS.md`](AGENTS.md) for the upgrade checklist.
+Épinglée sur le commit Fizzy `3068c2a7` (Rails 8.x, Ruby 3.4). La gem monkey-patche quatorze classes de Fizzy et surcharge six vues : attends-toi à la revoir à chaque mise à jour de Fizzy. La checklist de mise à jour est dans [`AGENTS.md`](AGENTS.md).
 
-## Install into Fizzy
+## Installer dans Fizzy
 
-In Fizzy's `Gemfile`:
+Dans le `Gemfile` de Fizzy :
 
 ```ruby
 gem "fizzy-oidc", github: "pagbrl/fizzy-oidc"
 ```
 
-Then:
+Puis :
 
 ```sh
 bundle install
 bin/rails db:migrate
 ```
 
-## Configure
+## Configurer
 
-Environment variables:
+Variables d'environnement :
 
 ```
 FIZZY_OIDC_ISSUER=https://id.example.com
@@ -44,7 +44,7 @@ FIZZY_OIDC_SCOPES="openid email profile groups"
 FIZZY_OIDC_GROUPS_CLAIM=groups
 ```
 
-Copy `config/fizzy_oidc.example.yml` to `config/fizzy_oidc.yml` in the Fizzy app and edit it:
+Copie `config/fizzy_oidc.example.yml` vers `config/fizzy_oidc.yml` dans l'app Fizzy et modifie-le :
 
 ```yaml
 account:
@@ -59,17 +59,16 @@ mappings:
       boards: ["Design"]
 ```
 
-- `admin_group`: users with this group claim get the `admin` role (the first user is always `owner`).
-- `default_boards`: every logged-in user gets access to these.
-- `groups`: per-group board grants. Boards are matched by name within the account. Missing boards are logged and skipped (not created).
-- `project_group_pattern` (optional): a regular expression for the groups boards can be opened to. Default `\AProjet .+(?<! Admin)\z`: `Projet X`, not its admin tier `Projet X Admin`.
+- `admin_group` : les utilisateurs dont la claim contient ce groupe reçoivent le rôle `admin` (le premier utilisateur est toujours `owner`).
+- `default_boards` : tout utilisateur connecté reçoit l'accès à ces boards.
+- `groups` : les accès aux boards par groupe. Les boards sont retrouvés par nom dans le compte. Un board manquant est journalisé et ignoré (il n'est pas créé).
+- `project_group_pattern` (facultatif) : une expression régulière pour les groupes auxquels les boards peuvent être ouverts. Par défaut `\AProjet .+(?<! Admin)\z` : `Projet X`, pas son niveau admin `Projet X Admin`.
 
-Boards marked `all_access: true` are granted automatically by Fizzy on user creation and are left untouched by this plugin. Only boards listed in the mapping are reconciled (added when earned, revoked when the user no longer has the group).
+Les boards `all_access: true` sont donnés automatiquement par Fizzy à la création d'un utilisateur, et le plugin n'y touche pas. Seuls les boards listés dans le mapping sont réconciliés (ajoutés quand l'utilisateur les mérite, révoqués quand il n'a plus le groupe).
 
-## Creating members before their first login
+## Créer des membres avant leur première connexion
 
-An outside system (for us, the community manager) can create a member before
-they ever log in, so it can put them on boards straight away:
+Un système extérieur (pour nous, le community manager) peut créer un membre avant qu'il se soit jamais connecté, pour le placer tout de suite sur des boards :
 
 ```
 POST /:account_slug/oidc/users
@@ -79,24 +78,18 @@ Content-Type: application/json
 {"email_address": "alice@example.com", "name": "Alice"}
 ```
 
-It answers `201` with the new user (`id`, `name`, `role`, `active`,
-`email_address`), or `200` with the existing one — the call is idempotent. The
-member is created verified, with the `member` role and no OIDC subject. On their
-first login the identity is found by email, linked to the subject, and the user
-keeps every board access granted in the meantime.
+L'appel répond `201` avec le nouvel utilisateur (`id`, `name`, `role`, `active`, `email_address`), ou `200` avec l'utilisateur existant : il est idempotent. Le membre est créé vérifié, avec le rôle `member` et sans subject OIDC. À sa première connexion, l'identité est retrouvée par e-mail, liée au subject, et l'utilisateur garde tous les accès aux boards donnés entre-temps.
 
-To find one member by address, instead of paging through `GET /users`:
+Pour trouver un membre par son adresse, au lieu de parcourir `GET /users` page par page :
 
 ```
 GET /:account_slug/oidc/users?email=alice@example.com
 Authorization: Bearer <same admin token>
 ```
 
-`200` with the active member (same fields), `404` when the account has no
-active member with that address.
+`200` avec le membre actif (mêmes champs), `404` quand le compte n'a aucun membre actif avec cette adresse.
 
-To change a member's address — the IdP has already proven the new one, while
-Fizzy's own API only lets users change their own address behind a mail:
+Pour changer l'adresse d'un membre : l'IdP a déjà prouvé la nouvelle, alors que l'API de Fizzy ne laisse un utilisateur changer que sa propre adresse, derrière un e-mail de confirmation :
 
 ```
 PATCH /:account_slug/oidc/users/:user_id
@@ -105,80 +98,79 @@ Authorization: Bearer <same admin token>
 {"email_address": "alice@new.example.com"}
 ```
 
-`200` with the user, `422` if the address is invalid or taken. Their next login
-finds them by OIDC subject as before.
+`200` avec l'utilisateur, `422` si l'adresse est invalide ou déjà prise. À sa connexion suivante, il est retrouvé par son subject OIDC comme avant.
 
-## What happens on each login
+## Ce qui se passe à chaque connexion
 
-1. Receives the OIDC callback at `/auth/fizzy_oidc/callback`.
-2. Finds or creates the `Identity` by `(oidc_provider, oidc_subject)`, falling back to email for first-time migration from magic-link users.
-3. Finds or bootstraps the `Account`. The first-ever OIDC user becomes its owner.
-4. Finds or creates the `User` in that account linked to the identity.
-5. Updates the user's role: `owner` is never downgraded; otherwise `admin` if in `admin_group`, else `member`.
-6. Reconciles `Access` records against the mapping (additive for earned groups, destructive for revoked groups within the managed set).
-7. Sets the user's project groups to the ones in the claim (a leading `/` is dropped), creating a group the first time it is seen, and the accesses those groups give follow (see below).
-8. Starts a Fizzy session and redirects into the app.
+1. Reçoit le callback OIDC sur `/auth/fizzy_oidc/callback`.
+2. Cherche ou crée l'`Identity` par `(oidc_provider, oidc_subject)`, avec un repli sur l'e-mail pour la première migration des utilisateurs magic link.
+3. Cherche ou amorce l'`Account`. Le tout premier utilisateur OIDC en devient l'owner.
+4. Cherche ou crée le `User` de ce compte, lié à l'identité.
+5. Met à jour le rôle de l'utilisateur : `owner` n'est jamais rétrogradé ; sinon `admin` s'il est dans `admin_group`, `member` dans le cas contraire.
+6. Réconcilie les `Access` avec le mapping (ajout pour les groupes mérités, suppression pour les groupes révoqués, dans l'ensemble géré).
+7. Fixe les groupes de projet de l'utilisateur à ceux de la claim (un `/` initial est retiré), en créant un groupe la première fois qu'il apparaît ; les accès que ces groupes donnent suivent (voir plus bas).
+8. Démarre une session Fizzy et redirige dans l'app.
 
-## Project groups on boards
+## Groupes de projet sur les boards
 
-Whoever can change a board's access can also tick project groups on the same page, under "Groups". A group is private to its members: only the groups you are in are offered, up to 20 without a search, the one named like the board first, and a search by name finds the others, like the one for people. A group already on the board that you are not in is shown, with its members' "via" mention, but locked: only its members can remove it, and a save keeps it whatever the form sends. The account's owner and admins follow the same rule. Ticking a group gives every member access; unticking it takes back the accesses the group gave, unless another ticked group still covers the person. A member who leaves the project loses them at their next login.
+Qui peut changer l'accès d'un board peut aussi cocher des groupes de projet sur la même page, sous « Groups ». Un groupe est privé à ses membres : seuls les groupes dont tu fais partie sont proposés, jusqu'à 20 sans recherche, celui qui porte le nom du board en premier, et une recherche par nom trouve les autres, comme celle des personnes. Un groupe déjà sur le board dont tu ne fais pas partie est affiché, avec la mention « via » de ses membres, mais verrouillé : seuls ses membres peuvent le retirer, et un enregistrement le garde quoi que le formulaire envoie. L'owner et les admins du compte suivent la même règle. Cocher un groupe donne l'accès à tous ses membres ; le décocher reprend les accès que le groupe avait donnés, sauf si un autre groupe coché couvre encore la personne. Un membre qui quitte le projet les perd à sa connexion suivante.
 
-An access a person had before a group gave it is theirs: no group ever takes it back. Accesses a group gave are recorded (`oidc_group_grants`), and only those are revoked. A member whose access only a group gives is listed with "via Projet X" and cannot be unticked on the page: the next login would give it back. On an `all_access` board no access is revoked, as in Fizzy, but the group's record of it goes: once the group no longer covers someone there, their access is in person.
+Un accès qu'une personne avait avant qu'un groupe le lui donne est le sien : aucun groupe ne le reprend. Les accès donnés par un groupe sont enregistrés (`oidc_group_grants`), et ceux-là seuls sont révoqués. Un membre dont l'accès ne vient que d'un groupe est listé avec « via Projet X » et ne peut pas être décoché sur la page : la connexion suivante le redonnerait. Sur un board `all_access`, aucun accès n'est révoqué, comme dans Fizzy, mais l'enregistrement du groupe disparaît : dès que le groupe ne couvre plus quelqu'un sur ce board, son accès est personnel.
 
-### For the community manager (JSON API)
+### Pour le community manager (API JSON)
 
-The board's JSON (`GET /:account_slug/boards/:id.json`) carries, next to `user_ids`, the members whose access only a group gives, and both are left out on an `all_access` board:
+Le JSON du board (`GET /:account_slug/boards/:id.json`) porte, à côté de `user_ids`, les membres dont l'accès ne vient que d'un groupe ; les deux sont omis sur un board `all_access` :
 
 ```json
 { "id": "…", "name": "…", "all_access": false, "user_ids": ["<user id>", "…"], "group_user_ids": ["<user id>", "…"] }
 ```
 
-`PUT /:account_slug/boards/:id.json` is upstream's, which requires a `board` object (at least `{"name": …}`). Through the API, `user_ids` wins: a member only a group lets in who is missing from it loses the access, and the group's record with it (on the page they stay locked). The optional top-level `personal_user_ids` makes accesses in person: each listed user who still has access after the save is no longer a group's, so no group takes it back.
+`PUT /:account_slug/boards/:id.json` est celui d'amont, qui exige un objet `board` (au moins `{"name": …}`). Par l'API, `user_ids` fait foi : un membre que seul un groupe fait entrer et qui en est absent perd l'accès, et l'enregistrement du groupe avec (sur la page, il reste verrouillé). Le `personal_user_ids` facultatif, au premier niveau, rend des accès personnels : chaque utilisateur listé qui a encore l'accès après l'enregistrement n'est plus celui d'un groupe, donc aucun groupe ne le reprend.
 
 ```json
 { "board": { "name": "Infra" }, "user_ids": ["<user id>", "…"], "personal_user_ids": ["<user id>", "…"] }
 ```
 
-Membership is the claim at login: someone who never logged in is in no group. The gem's four tables (`oidc_groups`, `oidc_group_memberships`, `oidc_board_groups`, `oidc_group_grants`) are created like the OIDC columns, by `Schema.ensure!` and a migration.
+L'appartenance est la claim à la connexion : quelqu'un qui ne s'est jamais connecté n'est dans aucun groupe. Les quatre tables de la gem (`oidc_groups`, `oidc_group_memberships`, `oidc_board_groups`, `oidc_group_grants`) sont créées comme les colonnes OIDC, par `Schema.ensure!` et une migration.
 
-## What it monkey-patches
+## Ce que la gem monkey-patche
 
-| Upstream class | Methods | Effect |
+| Classe en amont | Méthodes | Effet |
 |---|---|---|
-| `SessionsController` | `new`, `create`, `destroy` | `new` renders a sign-in button that POSTs to `/auth/fizzy_oidc`, `create` redirects to it, `destroy` signs out of the IdP too |
-| `SignupsController` | `new`, `create` | Redirect to the sign-in page |
-| `Sessions::MagicLinksController` | `show`, `create` | Redirect to the sign-in page |
-| `Signups::CompletionsController` | `new`, `create` | Redirect to the sign-in page |
-| `Sessions::PasskeysController` | `create` | Redirect to the sign-in page |
-| `Cards::AssignmentsController` | `new` | Loads the card's assignees once, so the picker's checkmarks cost no query per board member |
-| `User::Filtering` | `users`, `cache_key`, plus `assignee_choices`, `creator_choices`, `closer_choices`, `author_choices` | Each person filter offers the active people who hold its role on a card in scope ("assigned to": assignees, "added by": creators, "closed by": closers; Activity's person filter, which filters events by author: the authors of timeline events), one SQL subquery each (the authors one is about 8 ms on 30,000 events, through the board and action index); the scope is the board on a board page, the boards picked in the filter, else the viewer's boards; people already picked stay listed; the cache key adds the cards in scope |
-| `My::MenusController` | `show` | The menu's people are the active assignees and creators of cards on the viewer's boards; the etag adds those cards (their count and latest `updated_at`: a new card or an assignment, which touches its card, changes it) |
-| `BoardsController` | `show`, `edit`, `update` | `show` hands the board to the filter; `edit` lists the members plus a search of at most 20 non-members, case and accents ignored, and the same for project groups; `update` runs a search when a Search button submitted the form, and saves nothing; a save keeps the members only a group lets in, then attaches the ticked groups among the user's own, and keeps the attached groups they are not in |
-| `Access`, `Board`, `User` | `after_destroy` | Drop the gem's group rows of what is gone; a removed access is no longer recorded as a group's |
-| `AvatarsHelper` | `avatar_image_tag` | `loading: "lazy"`, the caller's options win |
-| `Users::AvatarsController` | `show` | The redirect to someone else's uploaded avatar is cached 5 minutes, privately; your own stays uncached so a new photo shows at once |
+| `SessionsController` | `new`, `create`, `destroy` | `new` affiche un bouton de connexion qui fait un POST vers `/auth/fizzy_oidc`, `create` y redirige, `destroy` déconnecte aussi de l'IdP |
+| `SignupsController` | `new`, `create` | Redirigent vers la page de connexion |
+| `Sessions::MagicLinksController` | `show`, `create` | Redirigent vers la page de connexion |
+| `Signups::CompletionsController` | `new`, `create` | Redirigent vers la page de connexion |
+| `Sessions::PasskeysController` | `create` | Redirige vers la page de connexion |
+| `Cards::AssignmentsController` | `new` | Charge les assignés de la carte en une fois, pour que les coches du sélecteur ne coûtent pas une requête par membre du board |
+| `User::Filtering` | `users`, `cache_key`, plus `assignee_choices`, `creator_choices`, `closer_choices`, `author_choices` | Chaque filtre de personne propose les personnes actives qui tiennent son rôle sur une carte du périmètre (« assigné à » : les assignés, « ajouté par » : les créateurs, « fermé par » : ceux qui ont fermé ; le filtre de personne d'Activity, qui filtre les événements par auteur : les auteurs des événements de la chronologie), une sous-requête SQL chacun (celle des auteurs prend environ 8 ms sur 30 000 événements, par l'index board et action) ; le périmètre est le board sur une page de board, les boards choisis dans le filtre, sinon les boards de la personne qui consulte ; les personnes déjà choisies restent listées ; la clé de cache ajoute les cartes du périmètre |
+| `My::MenusController` | `show` | Les personnes du menu sont les assignés et les créateurs actifs des cartes des boards de la personne qui consulte ; l'etag ajoute ces cartes (leur nombre et le dernier `updated_at` : une nouvelle carte ou une assignation, qui touche sa carte, le change) |
+| `BoardsController` | `show`, `edit`, `update` | `show` passe le board au filtre ; `edit` liste les membres plus une recherche d'au plus 20 non-membres, casse et accents ignorés, et la même chose pour les groupes de projet ; `update` lance une recherche quand un bouton Search a soumis le formulaire, et n'enregistre rien ; un enregistrement garde les membres que seul un groupe fait entrer, puis rattache les groupes cochés parmi ceux de l'utilisateur, et garde les groupes rattachés dont il ne fait pas partie |
+| `Access`, `Board`, `User` | `after_destroy` | Suppriment les lignes de groupe de la gem pour ce qui a disparu ; un accès retiré n'est plus enregistré comme celui d'un groupe |
+| `AvatarsHelper` | `avatar_image_tag` | `loading: "lazy"`, les options de l'appelant l'emportent |
+| `Users::AvatarsController` | `show` | La redirection vers l'avatar téléversé d'un autre est mise en cache 5 minutes, en privé ; le tien reste sans cache, pour qu'une nouvelle photo s'affiche aussitôt |
 
-The board access partial `boards/edit/_users.html.erb` is overridden from `app/views/fizzy/oidc/overrides`: it lists members plus a search instead of the whole account. So is `boards/show.json.jbuilder`, which adds `group_user_ids`. `dev/board_access_smoke.rb` checks the round trip to `#update` in a real Fizzy.
+Le partial d'accès au board `boards/edit/_users.html.erb` est surchargé depuis `app/views/fizzy/oidc/overrides` : il liste les membres plus une recherche, au lieu de tout le compte. `boards/show.json.jbuilder` l'est aussi : il ajoute `group_user_ids`. `dev/board_access_smoke.rb` vérifie l'aller-retour jusqu'à `#update` dans un vrai Fizzy.
 
-Logout ends Fizzy's session, then redirects to the IdP's `end_session_endpoint` (from OIDC discovery) with `id_token_hint` and a `post_logout_redirect_uri` pointing at Fizzy's sign-in page — register `https://<fizzy-host>/*` as a valid post-logout redirect URI on the IdP client. If discovery fails, logout stays local.
+La déconnexion termine la session de Fizzy, puis redirige vers l'`end_session_endpoint` de l'IdP (issu de la discovery OIDC) avec `id_token_hint` et un `post_logout_redirect_uri` qui pointe sur la page de connexion de Fizzy : enregistre `https://<fizzy-host>/*` comme URI de redirection après déconnexion valide sur le client de l'IdP. Si la discovery échoue, la déconnexion reste locale.
 
-## Development
+## Développement
 
-### Requirements
+### Prérequis
 
-- Nix with direnv — `flake.nix` carries Ruby 3.4 (latest patch in nixpkgs; Fizzy pins 3.4.8) and the native libs; `direnv allow` or `nix develop` enters it.
-- Or: Docker, and nothing else.
+- Nix avec direnv : `flake.nix` apporte Ruby 3.4 (dernier patch de nixpkgs ; Fizzy épingle 3.4.8) et les bibliothèques natives ; `direnv allow` ou `nix develop` y entre.
+- Ou Docker, et rien d'autre.
 
-### Local setup (native)
+### Installation locale (native)
 
 ```sh
 bin/setup       # bundle install
 bundle exec rake test
 ```
 
-### Local setup (Docker)
+### Installation locale (Docker)
 
-A minimal containerized env is provided for running the gem's tests — useful if you don't have Ruby installed.
+Un environnement conteneurisé minimal fait tourner les tests de la gem, utile si tu n'as pas Ruby.
 
 ```sh
 # With docker compose plugin:
@@ -190,41 +182,41 @@ docker build -t fizzy-oidc-dev .
 docker run --rm -v "$PWD":/gem fizzy-oidc-dev
 ```
 
-The image is Ruby 3.4.8-slim with build tools + SQLite. Bundler installs into a named volume so rebuilds don't refetch gems.
+L'image est une Ruby 3.4.8-slim avec les outils de build et SQLite. Bundler installe dans un volume nommé, pour qu'un rebuild ne retélécharge pas les gems.
 
-### Local stack (Fizzy + Keycloak)
+### Pile locale (Fizzy + Keycloak)
 
-`compose.dev.yml` boots a real Fizzy checkout (pinned to `3068c2a7`) with this gem mounted in via `path:`, next to a Keycloak with the `fizzy` realm imported. This is the environment for step 3 of the upgrade checklist in [`AGENTS.md`](AGENTS.md) — the gem's own test suite runs against stubs and proves nothing about real Fizzy.
+`compose.dev.yml` démarre un vrai checkout de Fizzy (épinglé sur `3068c2a7`) avec cette gem montée par `path:`, à côté d'un Keycloak où le realm `fizzy` est importé. C'est l'environnement de l'étape 3 de la checklist de mise à jour dans [`AGENTS.md`](AGENTS.md) : la suite de tests de la gem tourne contre des modèles factices et ne prouve rien sur le vrai Fizzy.
 
 ```sh
 docker compose -f compose.dev.yml up --build
 ```
 
-- Fizzy: http://localhost:3000
-- Keycloak: http://localhost:8080 (admin / admin), realm `fizzy`
-- Test users: `alice` (group `fizzy-admins`) and `bob` (group `eng-team`), password `password`
+- Fizzy : http://localhost:3000
+- Keycloak : http://localhost:8080 (admin / admin), realm `fizzy`
+- Utilisateurs de test : `alice` (groupe `fizzy-admins`) et `bob` (groupe `eng-team`), mot de passe `password`
 
-Set `KEYCLOAK_PORT` if 8080 is taken: `KEYCLOAK_PORT=18080 docker compose -f compose.dev.yml up`.
+Fixe `KEYCLOAK_PORT` si 8080 est pris : `KEYCLOAK_PORT=18080 docker compose -f compose.dev.yml up`.
 
-Fizzy runs inside Keycloak's network namespace, so `localhost:8080` resolves to Keycloak both in your browser and inside the Fizzy container. The issuer has to be spelled the same on both sides or issuer validation fails — this is the usual `localhost` vs Docker-service-name trap, and that is why both published ports hang off the `keycloak` service.
+Fizzy tourne dans l'espace de noms réseau de Keycloak : `localhost:8080` désigne donc Keycloak aussi bien dans ton navigateur que dans le conteneur Fizzy. L'issuer doit s'écrire de la même façon des deux côtés, sinon la validation de l'issuer échoue. C'est le piège habituel de `localhost` contre le nom du service Docker, et c'est pourquoi les deux ports publiés dépendent du service `keycloak`.
 
-Two of the three things that blocked signing in here are fixed in the gem: the OIDC columns are added even when `db:prepare` loads Fizzy's schema (`Schema.ensure!`), and the sign-in page is a button that POSTs to `/auth/fizzy_oidc`, checked by a real controller (`RequestValidation`) instead of `omniauth-rails_csrf_protection`, which breaks on Fizzy's Rails 8.2. The third is this stack's alone: discovery of an `http://` issuer is attempted over TLS (`SWD.url_builder` defaults to `URI::HTTPS`), so a local `http://localhost` Keycloak still needs a hand workaround. An `https` issuer, as in production, signs in end to end.
+Deux des trois obstacles à la connexion ici sont corrigés dans la gem : les colonnes OIDC sont ajoutées même quand `db:prepare` charge le schéma de Fizzy (`Schema.ensure!`), et la page de connexion est un bouton qui fait un POST vers `/auth/fizzy_oidc`, vérifié par un vrai contrôleur (`RequestValidation`) au lieu de `omniauth-rails_csrf_protection`, qui casse sur le Rails 8.2 de Fizzy. Le troisième est propre à cette pile : la discovery d'un issuer `http://` est tentée en TLS (`SWD.url_builder` vaut `URI::HTTPS` par défaut), donc un Keycloak local en `http://localhost` demande encore un contournement à la main. Un issuer `https`, comme en production, se connecte de bout en bout.
 
-The database starts empty (no Fizzy seeds), so the first OIDC login bootstraps the account and becomes its `owner`. Boards named in `dev/fizzy_oidc.yml` are not created for you — the plugin never creates boards — so create `General`, `Backend` and `Infra` in the UI and log in again to see the mapping reconcile.
+La base démarre vide (pas de seeds de Fizzy) : la première connexion OIDC amorce donc le compte et en devient l'`owner`. Les boards nommés dans `dev/fizzy_oidc.yml` ne sont pas créés pour toi, car le plugin ne crée jamais de boards : crée `General`, `Backend` et `Infra` dans l'interface, puis reconnecte-toi pour voir la réconciliation du mapping.
 
-What is where:
+Où est quoi :
 
-| File | What |
+| Fichier | Rôle |
 |---|---|
-| `compose.dev.yml` | The stack. Separate from `docker-compose.yml`, which is the gem's unit-test env — `bin/test` is untouched. |
-| `dev/Dockerfile.fizzy` | Clones Fizzy at the pin, appends `gem "fizzy-oidc", path: "/gem"` to its Gemfile, bundles. |
-| `dev/fizzy-entrypoint` | Waits for Keycloak, prepares the database, starts Puma. |
-| `dev/fizzy_oidc.yml` | The group-to-board mapping, mounted at `config/fizzy_oidc.yml`. |
-| `dev/keycloak/fizzy-realm.json` | Realm export: client `fizzy` (confidential, direct access grants off), client scope `groups` (Group Membership mapper, full path off, in ID/access/userinfo), groups, test users. Regenerate by configuring a live Keycloak and re-exporting; a hand-written `clientScopes` block replaces Keycloak's built-in scopes instead of adding to them. |
+| `compose.dev.yml` | La pile. Distincte de `docker-compose.yml`, qui est l'environnement des tests unitaires de la gem : `bin/test` n'est pas touché. |
+| `dev/Dockerfile.fizzy` | Clone Fizzy au pin, ajoute `gem "fizzy-oidc", path: "/gem"` à son Gemfile, lance bundle. |
+| `dev/fizzy-entrypoint` | Attend Keycloak, prépare la base, démarre Puma. |
+| `dev/fizzy_oidc.yml` | Le mapping groupe → board, monté sur `config/fizzy_oidc.yml`. |
+| `dev/keycloak/fizzy-realm.json` | Export du realm : client `fizzy` (confidentiel, direct access grants désactivés), client scope `groups` (mapper Group Membership, chemin complet désactivé, dans l'ID token, l'access token et userinfo), groupes, utilisateurs de test. Régénère-le en configurant un Keycloak vivant puis en le ré-exportant ; un bloc `clientScopes` écrit à la main remplace les scopes intégrés de Keycloak au lieu de s'y ajouter. |
 
-The client secret in the realm and the users' passwords are local-only fixtures. Nothing in this stack is reachable from outside your machine.
+Le secret du client dans le realm et les mots de passe des utilisateurs sont des fixtures locales. Rien dans cette pile n'est joignable depuis l'extérieur de ta machine.
 
-The realm also carries a second client, `smoke`, public and with direct access grants on. It exists so a `curl` can fetch a token without a browser — the `fizzy` client deliberately keeps direct access grants off:
+Le realm porte aussi un second client, `smoke`, public et avec les direct access grants activés. Il existe pour qu'un `curl` puisse obtenir un jeton sans navigateur : le client `fizzy` garde volontairement les direct access grants désactivés :
 
 ```sh
 docker compose -f compose.dev.yml exec fizzy bash -c 'T=$(curl -s -d client_id=smoke -d username=alice -d password=password -d grant_type=password -d "scope=openid email profile groups" "$FIZZY_OIDC_ISSUER/protocol/openid-connect/token" | ruby -rjson -e "puts JSON.parse(STDIN.read)[\"access_token\"]"); curl -s -H "Authorization: Bearer $T" "$FIZZY_OIDC_ISSUER/protocol/openid-connect/userinfo"'
@@ -232,23 +224,28 @@ docker compose -f compose.dev.yml exec fizzy bash -c 'T=$(curl -s -d client_id=s
 
 ### Tests
 
-Minitest, SQLite `:memory:`, stub models that mirror Fizzy's interface — no Fizzy checkout needed to run the suite. See `test/test_helper.rb` for the schema and model stubs.
+Minitest, SQLite `:memory:`, modèles factices qui reprennent l'interface de Fizzy : pas besoin d'un checkout de Fizzy pour lancer la suite. Le schéma et les modèles factices sont dans `test/test_helper.rb`.
 
-Coverage:
+Couverture :
 
-- `test/fizzy/oidc/claims_test.rb` — OmniAuth hash parsing, configurable groups claim, missing-claim validation.
-- `test/fizzy/oidc/config_test.rb` — ENV + YAML loading, `group_boards` / `all_group_boards` / `admin_group` / `default_boards`.
-- `test/fizzy/oidc/logout_test.rb` — end-session URL with `id_token_hint`, `client_id` fallback, local logout when the IdP has no end-session endpoint or discovery fails.
-- `test/fizzy/oidc/project_groups_test.rb` — project groups: memberships from the claim, offered only to their members, grants on attach, revocation on detach and on leaving, in-person access untouched, cleanup.
-- `test/fizzy/oidc/provisioner_test.rb` — full reconciliation matrix: first-login bootstrap, role promotion/demotion, owner protection, board grants and revocations, `all_access` untouched, unknown boards skipped, email-fallback identity migration.
+- `test/fizzy/oidc/claims_test.rb` : parsing du hash OmniAuth, claim des groupes configurable, validation des claims manquantes.
+- `test/fizzy/oidc/config_test.rb` : chargement de l'ENV et du YAML, `group_boards` / `all_group_boards` / `admin_group` / `default_boards`.
+- `test/fizzy/oidc/logout_test.rb` : URL de fin de session avec `id_token_hint`, repli sur `client_id`, déconnexion locale quand l'IdP n'a pas d'endpoint de fin de session ou que la discovery échoue.
+- `test/fizzy/oidc/project_groups_test.rb` : groupes de projet : appartenances issues de la claim, proposés à leurs seuls membres, grants au rattachement, révocation au détachement et au départ, accès personnels intacts, nettoyage.
+- `test/fizzy/oidc/provisioner_test.rb` : toute la matrice de réconciliation : amorçage à la première connexion, promotion et rétrogradation de rôle, protection de l'owner, grants et révocations de boards, `all_access` intact, boards inconnus ignorés, migration d'identité par repli sur l'e-mail.
+- `test/fizzy/oidc/board_access_test.rb` : la page d'accès d'un board : membres listés, recherches de personnes et de groupes, groupes verrouillés, enregistrements HTML et JSON (`user_ids`, `personal_user_ids`).
+- `test/fizzy/oidc/people_test.rb` : la recherche de personnes : nom ou e-mail, casse et accents ignorés, `%` et `_` littéraux, plafond de 20.
+- `test/fizzy/oidc/precreator_test.rb` : création d'un membre avant sa première connexion : idempotence, e-mail vide refusé, réutilisation par la première connexion.
+- `test/fizzy/oidc/schema_test.rb` : `Schema.ensure!` : colonnes sautées par un chargement de schéma, colonne du jeton d'ID, tables des groupes de projet créées une seule fois.
+- `test/fizzy/oidc/user_filtering_test.rb` : les filtres de personne : qui tient quel rôle sur les cartes du périmètre, filtre d'Activity par auteur, personnes déjà choisies gardées.
 
-## Not included (yet)
+## Non inclus (pour l'instant)
 
-- **SCIM / directory sync.** Deprovisioning only happens on a user's next login. Users who stop logging in retain stale access; run a periodic review or add SCIM later.
-- **Board auto-creation.** Boards in the mapping must already exist in Fizzy. Create them through Fizzy's own API (`POST /:account_slug/boards`).
-- **Multi-tenant routing.** Assumes a single `Account`.
-- **Back-channel logout.** Signing out of another app does not end Fizzy's session.
+- **SCIM / synchronisation d'annuaire.** Le déprovisionnement n'a lieu qu'à la connexion suivante d'un utilisateur. Ceux qui ne se reconnectent plus gardent un accès périmé : fais une revue périodique, ou ajoute SCIM plus tard.
+- **Création automatique de boards.** Les boards du mapping doivent déjà exister dans Fizzy. Crée-les par l'API de Fizzy (`POST /:account_slug/boards`).
+- **Routage multi-tenant.** Suppose un seul `Account`.
+- **Back-channel logout.** Se déconnecter d'une autre app ne termine pas la session de Fizzy.
 
-## Contributing
+## Contribuer
 
-See [`AGENTS.md`](AGENTS.md) for architecture notes, non-obvious behaviors that must be preserved, and the checklist for bumping the Fizzy pin.
+Voir [`AGENTS.md`](AGENTS.md) pour les notes d'architecture, les comportements non évidents à conserver et la checklist de déplacement du pin de Fizzy.
